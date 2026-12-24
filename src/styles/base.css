@@ -1,0 +1,145 @@
+/* MACHLAB Base Styles, Accessibility & Reset */
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    background-color: var(--bg-void);
+    color: var(--ink-primary);
+    font-family: var(--font-body);
+    font-size: 100%;
+    line-height: 1.55;
+    scroll-behavior: smooth;
+    scrollbar-gutter: stable;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    min-block-size: 100dvh;
+    background:
+      radial-gradient(ellipse 90% 55% at 50% -15%, rgba(56, 189, 248, 0.08), transparent 62%),
+      radial-gradient(ellipse 65% 40% at 85% 22%, rgba(245, 158, 11, 0.035), transparent 55%),
+      var(--bg-void);
+    color: var(--ink-primary);
+    overflow-x: clip;
+  }
+
+  canvas,
+  svg,
+  img {
+    display: block;
+    max-inline-size: 100%;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    line-height: 1.12;
+    letter-spacing: -0.02em;
+    margin: 0;
+    color: var(--ink-primary);
+  }
+
+  p {
+    margin: 0;
+    max-inline-size: 68ch;
+  }
+
+  a {
+    color: var(--accent-cyan);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+
+  a:hover {
+    color: #7dd3fc;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  code,
+  kbd,
+  pre,
+  .mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* High-contrast keyboard focus ring */
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent-cyan);
+    outline-offset: 2px;
+  }
+
+  .visually-hidden:where(:not(:focus-within, :active)) {
+    position: absolute !important;
+    clip-path: inset(50%) !important;
+    overflow: hidden !important;
+    inline-size: 1px !important;
+    block-size: 1px !important;
+    margin: -1px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    white-space: nowrap !important;
+  }
+
+  .skip-link {
+    position: fixed;
+    inset-block-start: 0.75rem;
+    inset-inline-start: 0.75rem;
+    z-index: 200;
+    padding: 0.65rem 1rem;
+    background: var(--accent-cyan);
+    color: var(--ink-inverse);
+    font-weight: 600;
+    border-radius: var(--radius-sm);
+    text-decoration: none;
+  }
+
+  /* Reduced motion accessibility */
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
+  /* Forced Colors Mode support */
+  @media (forced-colors: active) {
+    .panel,
+    .header,
+    .btn,
+    .warning-banner,
+    .status-tag,
+    .equation-card,
+    .webgl-shell {
+      border: 1px solid CanvasText;
+    }
+    :where(a, button, input, select):focus-visible {
+      outline: 2px solid Highlight;
+    }
+  }
+}
