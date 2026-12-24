@@ -69,56 +69,156 @@ export function areaMachRatio(mach: number, gamma: number = US76.GAMMA): number 
   return (1.0 / mach) * Math.pow(term, gp1 / (2.0 * gm1));
 }
 
+export type RootSolveErrorCode = 'INVALID_INPUT' | 'BRACKET_FAILED' | 'NOT_CONVERGED';
+
+export type RootSolveResult =
+  | {
+      readonly ok: true;
+      readonly mach: number;
+      readonly iterations: number;
+      readonly relativeResidual: number;
+      readonly bracket: readonly [number, number];
+    }
+  | {
+      readonly ok: false;
+      readonly errorCode: RootSolveErrorCode;
+      readonly message: string;
+    };
+
+const MAX_MACH_SEARCH = 1e4;
+const MIN_SUBSONIC_SEARCH = 1e-150;
+const MAX_BISECTION_ITERS = 140;
+const REL_RESIDUAL_TOL = 1e-8;
+
 /**
- * Inverts A / A* → M via bracketed bisection on the subsonic (0 < M ≤ 1)
- * or supersonic (M ≥ 1) branch. Tolerance ≤ 1e-12 relative.
+ * Robust Area–Mach inverse solver returning explicit status on invalid input,
+ * failed bracketing, or non-convergence (never silently returns the search ceiling).
  */
-export function solveMachFromAreaRatio(
+export function solveMachFromAreaRatioSafe(
   areaRatio: number,
   branch: 'subsonic' | 'supersonic',
   gamma: number = US76.GAMMA,
-): number {
-  assertGamma(gamma);
+): RootSolveResult {
+  if (!isFiniteReal(gamma) || gamma <= 1.0) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_INPUT',
+      message: `Specific heat ratio γ must be finite and > 1.0, received ${gamma}`,
+    };
+  }
   if (!isFiniteReal(areaRatio) || areaRatio < 1.0) {
-    throw new RangeError(`Area ratio A/A* must be finite and ≥ 1.0, received ${areaRatio}`);
+    return {
+      ok: false,
+      errorCode: 'INVALID_INPUT',
+      message: `Area ratio A/A* must be finite and ≥ 1.0, received ${areaRatio}`,
+    };
   }
   if (Math.abs(areaRatio - 1.0) < 1e-14) {
-    return 1.0;
-  }
-  if (branch === 'subsonic') {
-    let lo = 1e-12;
-    let hi = 1.0;
-    // Ensure lo is strictly large enough for extreme area ratios
-    while (areaMachRatio(lo, gamma) < areaRatio && lo > 1e-150) {
-      lo *= 1e-3;
-    }
-    for (let i = 0; i < 120; i += 1) {
-      const mid = 0.5 * (lo + hi);
-      if (areaMachRatio(mid, gamma) > areaRatio) {
-        lo = mid;
-      } else {
-        hi = mid;
-      }
-      if (Math.abs(hi - lo) <= 1e-13 * mid) break;
-    }
-    return 0.5 * (lo + hi);
+    return { ok: true, mach: 1.0, iterations: 0, relativeResidual: 0, bracket: [1.0, 1.0] };
   }
 
-  let lo = 1.0;
-  let hi = 2.0;
-  while (areaMachRatio(hi, gamma) < areaRatio && hi < 1e4) {
-    hi *= 2.0;
+  let lo: number;
+  let hi: number;
+
+  if (branch === 'subsonic') {
+    lo = 1e-12;
+    hi = 1.0;
+    while (lo > MIN_SUBSONIC_SEARCH) {
+      const fLo = areaMachRatio(lo, gamma);
+      if (!Number.isFinite(fLo)) {
+        return {
+          ok: false,
+          errorCode: 'BRACKET_FAILED',
+          message: `Subsonic A/A* overflowed while bracketing A/A* = ${areaRatio} at M = ${lo}.`,
+        };
+      }
+      if (fLo >= areaRatio) break;
+      lo *= 1e-3;
+    }
+    const fLoFinal = areaMachRatio(lo, gamma);
+    if (!Number.isFinite(fLoFinal) || fLoFinal < areaRatio) {
+      return {
+        ok: false,
+        errorCode: 'BRACKET_FAILED',
+        message: `Failed to bracket subsonic root for A/A* = ${areaRatio} (γ = ${gamma}) above M = ${lo}.`,
+      };
+    }
+  } else {
+    lo = 1.0;
+    hi = 2.0;
+    while (hi < MAX_MACH_SEARCH) {
+      const fHi = areaMachRatio(hi, gamma);
+      if (!Number.isFinite(fHi)) {
+        return {
+          ok: false,
+          errorCode: 'BRACKET_FAILED',
+          message: `Supersonic A/A* overflowed while bracketing A/A* = ${areaRatio} at M = ${hi}.`,
+        };
+      }
+      if (fHi >= areaRatio) break;
+      hi = Math.min(MAX_MACH_SEARCH, hi * 2.0);
+    }
+    const fHiFinal = areaMachRatio(hi, gamma);
+    if (!Number.isFinite(fHiFinal) || fHiFinal < areaRatio) {
+      return {
+        ok: false,
+        errorCode: 'BRACKET_FAILED',
+        message: `Failed to bracket supersonic root for A/A* = ${areaRatio} (γ = ${gamma}); root exceeds search ceiling M = ${MAX_MACH_SEARCH}.`,
+      };
+    }
   }
-  for (let i = 0; i < 120; i += 1) {
+
+  const initialBracket: readonly [number, number] = [lo, hi];
+  let iterations = 0;
+  for (let i = 0; i < MAX_BISECTION_ITERS; i += 1) {
+    iterations = i + 1;
     const mid = 0.5 * (lo + hi);
-    if (areaMachRatio(mid, gamma) < areaRatio) {
+    const fMid = areaMachRatio(mid, gamma);
+    if (!Number.isFinite(fMid)) {
+      return {
+        ok: false,
+        errorCode: 'NOT_CONVERGED',
+        message: `Non-finite A/A* encountered during bisection at M = ${mid}.`,
+      };
+    }
+    if (branch === 'subsonic') {
+      if (fMid > areaRatio) lo = mid;
+      else hi = mid;
+    } else if (fMid < areaRatio) {
       lo = mid;
     } else {
       hi = mid;
     }
     if (Math.abs(hi - lo) <= 1e-13 * mid) break;
   }
-  return 0.5 * (lo + hi);
+
+  const mach = 0.5 * (lo + hi);
+  const fMach = areaMachRatio(mach, gamma);
+  const relativeResidual = Math.abs(fMach - areaRatio) / areaRatio;
+  if (!Number.isFinite(mach) || !Number.isFinite(relativeResidual) || relativeResidual > REL_RESIDUAL_TOL) {
+    return {
+      ok: false,
+      errorCode: 'NOT_CONVERGED',
+      message: `Area–Mach bisection failed to converge for A/A* = ${areaRatio} (residual = ${relativeResidual}).`,
+    };
+  }
+  return { ok: true, mach, iterations, relativeResidual, bracket: initialBracket };
+}
+
+/**
+ * Inverts A / A* → M via bracketed bisection on the subsonic (0 < M ≤ 1)
+ * or supersonic (M ≥ 1) branch. Throws RangeError if invalid, unbracketed, or non-converged.
+ */
+export function solveMachFromAreaRatio(
+  areaRatio: number,
+  branch: 'subsonic' | 'supersonic',
+  gamma: number = US76.GAMMA,
+): number {
+  const res = solveMachFromAreaRatioSafe(areaRatio, branch, gamma);
+  if (!res.ok) {
+    throw new RangeError(res.message);
+  }
+  return res.mach;
 }
 
 /**
@@ -372,32 +472,96 @@ export function prandtlMeyerNuRad(mach: number, gamma: number = US76.GAMMA): num
 }
 
 /**
- * Inverts ν → M via bracketed bisection for 0 ≤ ν < ν_max [rad].
+ * Robust Prandtl–Meyer inverse solver (ν → M) returning explicit status on
+ * invalid input, failed bracketing (never silently returning M = 10,000), or non-convergence.
  */
-export function prandtlMeyerMachFromNu(nuRad: number, gamma: number = US76.GAMMA): number {
-  assertGamma(gamma);
+export function prandtlMeyerMachFromNuSafe(
+  nuRad: number,
+  gamma: number = US76.GAMMA,
+): RootSolveResult {
+  if (!isFiniteReal(gamma) || gamma <= 1.0) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_INPUT',
+      message: `Specific heat ratio γ must be finite and > 1.0, received ${gamma}`,
+    };
+  }
   const nuMax = prandtlMeyerMaxNuRad(gamma);
   if (!isFiniteReal(nuRad) || nuRad < 0 || nuRad >= nuMax) {
-    throw new RangeError(
-      `Prandtl–Meyer angle ν must lie in [0, ${(nuMax * DEG_PER_RAD).toFixed(3)}°) for γ = ${gamma}, received ${(nuRad * DEG_PER_RAD).toFixed(3)}°`,
-    );
+    return {
+      ok: false,
+      errorCode: 'INVALID_INPUT',
+      message: `Prandtl–Meyer angle ν must lie in [0, ${(nuMax * DEG_PER_RAD).toFixed(3)}°) for γ = ${gamma}, received ${(nuRad * DEG_PER_RAD).toFixed(3)}°`,
+    };
   }
-  if (nuRad === 0) return 1.0;
+  if (nuRad === 0) {
+    return { ok: true, mach: 1.0, iterations: 0, relativeResidual: 0, bracket: [1.0, 1.0] };
+  }
+
   let lo = 1.0;
   let hi = 2.0;
-  while (prandtlMeyerNuRad(hi, gamma) < nuRad && hi < 1e4) {
-    hi *= 2.0;
-  }
-  for (let i = 0; i < 120; i += 1) {
-    const mid = 0.5 * (lo + hi);
-    if (prandtlMeyerNuRad(mid, gamma) < nuRad) {
-      lo = mid;
-    } else {
-      hi = mid;
+  while (hi < MAX_MACH_SEARCH) {
+    const fHi = prandtlMeyerNuRad(hi, gamma);
+    if (!Number.isFinite(fHi)) {
+      return {
+        ok: false,
+        errorCode: 'BRACKET_FAILED',
+        message: `Prandtl–Meyer function became non-finite while bracketing ν = ${(nuRad * DEG_PER_RAD).toFixed(4)}° at M = ${hi}.`,
+      };
     }
+    if (fHi >= nuRad) break;
+    hi = Math.min(MAX_MACH_SEARCH, hi * 2.0);
+  }
+  const fHiFinal = prandtlMeyerNuRad(hi, gamma);
+  if (!Number.isFinite(fHiFinal) || fHiFinal < nuRad) {
+    return {
+      ok: false,
+      errorCode: 'BRACKET_FAILED',
+      message: `Failed to bracket Prandtl–Meyer root for ν = ${(nuRad * DEG_PER_RAD).toFixed(6)}° (γ = ${gamma}); root exceeds search ceiling M = ${MAX_MACH_SEARCH}.`,
+    };
+  }
+
+  const initialBracket: readonly [number, number] = [lo, hi];
+  let iterations = 0;
+  for (let i = 0; i < MAX_BISECTION_ITERS; i += 1) {
+    iterations = i + 1;
+    const mid = 0.5 * (lo + hi);
+    const fMid = prandtlMeyerNuRad(mid, gamma);
+    if (!Number.isFinite(fMid)) {
+      return {
+        ok: false,
+        errorCode: 'NOT_CONVERGED',
+        message: `Non-finite ν(M) encountered during bisection at M = ${mid}.`,
+      };
+    }
+    if (fMid < nuRad) lo = mid;
+    else hi = mid;
     if (Math.abs(hi - lo) <= 1e-13 * mid) break;
   }
-  return 0.5 * (lo + hi);
+
+  const mach = 0.5 * (lo + hi);
+  const fMach = prandtlMeyerNuRad(mach, gamma);
+  const relativeResidual = Math.abs(fMach - nuRad) / nuRad;
+  if (!Number.isFinite(mach) || !Number.isFinite(relativeResidual) || relativeResidual > REL_RESIDUAL_TOL) {
+    return {
+      ok: false,
+      errorCode: 'NOT_CONVERGED',
+      message: `Prandtl–Meyer bisection failed to converge for ν = ${(nuRad * DEG_PER_RAD).toFixed(6)}° (residual = ${relativeResidual}).`,
+    };
+  }
+  return { ok: true, mach, iterations, relativeResidual, bracket: initialBracket };
+}
+
+/**
+ * Inverts ν → M via bracketed bisection for 0 ≤ ν < ν_max [rad].
+ * Throws RangeError on invalid input, failed bracketing, or non-convergence.
+ */
+export function prandtlMeyerMachFromNu(nuRad: number, gamma: number = US76.GAMMA): number {
+  const res = prandtlMeyerMachFromNuSafe(nuRad, gamma);
+  if (!res.ok) {
+    throw new RangeError(res.message);
+  }
+  return res.mach;
 }
 
 export interface PrandtlMeyerResult {
@@ -463,7 +627,30 @@ export function evaluatePrandtlMeyerExpansion(
     };
   }
 
-  const m2 = prandtlMeyerMachFromNu(nu2, gamma);
+  const solved = prandtlMeyerMachFromNuSafe(nu2, gamma);
+  if (!solved.ok) {
+    return {
+      valid: false,
+      exceedsVacuumLimit: solved.errorCode === 'BRACKET_FAILED',
+      upstreamMach,
+      gamma,
+      turnDeg,
+      nu1Deg: nu1 * DEG_PER_RAD,
+      nu2Deg: nu2 * DEG_PER_RAD,
+      nuMaxDeg: nuMax * DEG_PER_RAD,
+      forwardMachAngleDeg: mu1Deg,
+      rearwardMachAngleRelFreestreamDeg: null,
+      rearwardMachAngleLocalDeg: null,
+      downstreamMach: null,
+      pressureRatioP2P1: null,
+      temperatureRatioT2T1: null,
+      densityRatioRho2Rho1: null,
+      totalPressureRatioP02P01: 1,
+      note: solved.message,
+    };
+  }
+
+  const m2 = solved.mach;
   const mu2Deg = machAngleRad(m2)! * DEG_PER_RAD;
   const iso1 = computeIsentropicRatios(upstreamMach, gamma);
   const iso2 = computeIsentropicRatios(m2, gamma);
@@ -489,10 +676,87 @@ export function evaluatePrandtlMeyerExpansion(
   };
 }
 
+export interface PrandtlMeyerCharacteristicSample {
+  /** Normalized turning fraction f ∈ [0, 1]. */
+  readonly fraction: number;
+  /** Local clockwise flow turning angle φ(f) = f · θ [deg]. */
+  readonly localTurnDeg: number;
+  /** Local Prandtl–Meyer function ν(f) = ν₁ + f · θ [deg]. */
+  readonly nuDeg: number;
+  /** Local Mach number M(f) = ν⁻¹(ν(f), γ). */
+  readonly mach: number;
+  /** Local Mach angle μ(f) = arcsin(1 / M(f)) [deg]. */
+  readonly machAngleDeg: number;
+  /**
+   * Exact left-running C⁺ characteristic angle measured CCW from freestream +x (physics +y up):
+   *   α_char(f) = μ(f) − f · θ
+   */
+  readonly characteristicAngleDeg: number;
+  readonly pressureOverP1: number;
+  readonly temperatureOverT1: number;
+  readonly densityOverRho1: number;
+}
+
+/**
+ * Samples exact local characteristic rays across a centered Prandtl–Meyer expansion fan.
+ * Unlike linear ray interpolation, each ray obeys ν(f) = ν₁ + fθ, M(f) = ν⁻¹(ν(f)),
+ * μ(f) = asin(1/M(f)), and α_char(f) = μ(f) − fθ.
+ */
+export function samplePrandtlMeyerFanCharacteristics(
+  upstreamMach: number,
+  turnDeg: number,
+  gamma: number = US76.GAMMA,
+  steps = 48,
+): readonly PrandtlMeyerCharacteristicSample[] {
+  assertGamma(gamma);
+  if (!isFiniteReal(upstreamMach) || upstreamMach < 1.0) {
+    throw new RangeError(`Upstream Mach M₁ must be finite and ≥ 1.0, received ${upstreamMach}`);
+  }
+  if (!isFiniteReal(turnDeg) || turnDeg < 0) {
+    throw new RangeError(`Expansion turn angle θ must be finite and ≥ 0°, received ${turnDeg}°`);
+  }
+  if (!Number.isInteger(steps) || steps < 1) {
+    throw new RangeError(`Characteristic sample count must be an integer ≥ 1, received ${steps}`);
+  }
+
+  const nu1Rad = prandtlMeyerNuRad(upstreamMach, gamma);
+  const turnRad = turnDeg * RAD_PER_DEG;
+  const nuMaxRad = prandtlMeyerMaxNuRad(gamma);
+  if (nu1Rad + turnRad >= nuMaxRad) {
+    throw new RangeError(
+      `Expansion exceeds vacuum limit: ν₁ + θ = ${((nu1Rad + turnRad) * DEG_PER_RAD).toFixed(3)}° ≥ ν_max = ${(nuMaxRad * DEG_PER_RAD).toFixed(3)}°`,
+    );
+  }
+
+  const iso1 = computeIsentropicRatios(upstreamMach, gamma);
+  const samples: PrandtlMeyerCharacteristicSample[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const fraction = i / steps;
+    const localTurnDeg = fraction * turnDeg;
+    const nuRad = nu1Rad + fraction * turnRad;
+    const mach = prandtlMeyerMachFromNu(nuRad, gamma);
+    const machAngleDeg = machAngleRad(mach)! * DEG_PER_RAD;
+    const iso = computeIsentropicRatios(mach, gamma);
+    samples.push({
+      fraction,
+      localTurnDeg,
+      nuDeg: nuRad * DEG_PER_RAD,
+      mach,
+      machAngleDeg,
+      characteristicAngleDeg: machAngleDeg - localTurnDeg,
+      pressureOverP1: iso1.pressureRatio / iso.pressureRatio,
+      temperatureOverT1: iso1.temperatureRatio / iso.temperatureRatio,
+      densityOverRho1: iso1.densityRatio / iso.densityRatio,
+    });
+  }
+  return samples;
+}
+
 export type NozzleFlowRegime =
   | 'stagnant'
   | 'unchoked-subsonic'
   | 'choked-shock-inside'
+  | 'choked-shock-at-exit'
   | 'choked-overexpanded'
   | 'choked-ideally-expanded'
   | 'choked-underexpanded';
@@ -505,6 +769,8 @@ export interface NozzleStation {
   readonly temperatureOverT0: number;
   readonly densityOverRho0: number;
   readonly isShockHere: boolean;
+  /** Present on the exact paired pre-/post-shock stations at shockXNorm. */
+  readonly shockSide?: 'upstream' | 'downstream';
 }
 
 export interface NozzleFlowInput {
@@ -535,7 +801,14 @@ export interface NozzleFlowResult {
   readonly exitMach: number;
   readonly exitPressurePa: number;
   readonly shockAreaRatio: number | null;
+  /** Exact axial coordinate in the schematic parabolic diverging contour A/A* = 1 + (Ae/A* − 1)·x². */
+  readonly shockXNorm: number | null;
   readonly shockUpstreamMach: number | null;
+  readonly shockDownstreamMach: number | null;
+  readonly shockPrePressureOverP0: number | null;
+  readonly shockPostPressureOverP0: number | null;
+  readonly shockPreTempOverT0: number | null;
+  readonly shockPostTempOverT0: number | null;
   readonly shockTotalPressureRatio: number | null;
   readonly stations: readonly NozzleStation[];
   readonly note: string;
@@ -596,7 +869,13 @@ export function evaluateNozzleFlow(input: NozzleFlowInput): NozzleFlowResult {
   let exitPressurePa: number;
   let massFlowActualKgS: number;
   let shockAreaRatio: number | null = null;
+  let shockXNorm: number | null = null;
   let shockUpstreamMach: number | null = null;
+  let shockDownstreamMach: number | null = null;
+  let shockPrePressureOverP0: number | null = null;
+  let shockPostPressureOverP0: number | null = null;
+  let shockPreTempOverT0: number | null = null;
+  let shockPostTempOverT0: number | null = null;
   let shockTotalPressureRatio: number | null = null;
   let note: string;
 
@@ -633,18 +912,24 @@ export function evaluateNozzleFlow(input: NozzleFlowInput): NozzleFlowResult {
         areaMachRatio(m, gamma) / computeIsentropicRatios(m, gamma).pressureRatio;
       let lo = 1e-8;
       let hi = 1.0;
-      for (let i = 0; i < 120; i += 1) {
+      while (paFunc(lo) < rhs && lo > 1e-150) {
+        lo *= 1e-3;
+      }
+      if (!Number.isFinite(paFunc(lo)) || paFunc(lo) < rhs) {
+        throw new RangeError(`Failed to bracket nozzle exit Mach for back pressure ratio ${(pb / p0).toFixed(6)}.`);
+      }
+      for (let i = 0; i < MAX_BISECTION_ITERS; i += 1) {
         const mid = 0.5 * (lo + hi);
         if (paFunc(mid) > rhs) lo = mid;
         else hi = mid;
-        if (hi - lo < 1e-13) break;
+        if (Math.abs(hi - lo) <= 1e-13 * mid) break;
       }
       exitMach = 0.5 * (lo + hi);
-      const p02p01 = (pb / p0) * computeIsentropicRatios(exitMach, gamma).pressureRatio;
+      const p02p01 = Math.min(1.0, (pb / p0) * computeIsentropicRatios(exitMach, gamma).pressureRatio);
       // Invert normal shock P02/P01 → Ms1
       let sLo = 1.0;
       let sHi = meSup;
-      for (let i = 0; i < 120; i += 1) {
+      for (let i = 0; i < MAX_BISECTION_ITERS; i += 1) {
         const mid = 0.5 * (sLo + sHi);
         if (computeNormalShockRatios(mid, gamma)!.totalPressureRatioP02P01 > p02p01) {
           sLo = mid;
@@ -654,10 +939,35 @@ export function evaluateNozzleFlow(input: NozzleFlowInput): NozzleFlowResult {
         if (sHi - sLo < 1e-13) break;
       }
       shockUpstreamMach = 0.5 * (sLo + sHi);
-      shockAreaRatio = areaMachRatio(shockUpstreamMach, gamma);
+      const nsAtShock = computeNormalShockRatios(shockUpstreamMach, gamma)!;
+      shockDownstreamMach = nsAtShock.downstreamMach;
+      shockAreaRatio = Math.min(aeRatio, Math.max(1.0, areaMachRatio(shockUpstreamMach, gamma)));
+      shockXNorm = Math.sqrt(Math.min(1.0, Math.max(0.0, (shockAreaRatio - 1.0) / (aeRatio - 1.0))));
       shockTotalPressureRatio = p02p01;
+      const isoPre = computeIsentropicRatios(shockUpstreamMach, gamma);
+      const isoPost = computeIsentropicRatios(shockDownstreamMach, gamma);
+      shockPrePressureOverP0 = 1.0 / isoPre.pressureRatio;
+      shockPostPressureOverP0 = p02p01 / isoPost.pressureRatio;
+      shockPreTempOverT0 = 1.0 / isoPre.temperatureRatio;
+      shockPostTempOverT0 = 1.0 / isoPost.temperatureRatio;
       exitPressurePa = pb;
-      note = `Throat is choked at M = 1. Normal shock sits at A_s/A* = ${shockAreaRatio.toFixed(3)} (M₁ = ${shockUpstreamMach.toFixed(3)}), diffusing flow back to subsonic exit M_e = ${exitMach.toFixed(3)}.`;
+      note = `Throat is choked at M = 1. Numerical normal shock sits at A_s/A* = ${shockAreaRatio.toFixed(4)} (schematic x/L = ${shockXNorm.toFixed(3)}, M₁ = ${shockUpstreamMach.toFixed(3)} → M₂ = ${shockDownstreamMach.toFixed(3)}), diffusing to subsonic exit M_e = ${exitMach.toFixed(3)}.`;
+    } else if (Math.abs(pb - peNs) <= 1e-9 * p0 && aeRatio > 1.0) {
+      regime = 'choked-shock-at-exit';
+      regimeLabel = 'Choked — Normal Shock at Exit Plane';
+      shockUpstreamMach = meSup;
+      shockDownstreamMach = exitShock.downstreamMach;
+      shockAreaRatio = aeRatio;
+      shockXNorm = 1.0;
+      shockTotalPressureRatio = exitShock.totalPressureRatioP02P01;
+      const isoExitPost = computeIsentropicRatios(shockDownstreamMach, gamma);
+      shockPrePressureOverP0 = 1.0 / isoSup.pressureRatio;
+      shockPostPressureOverP0 = shockTotalPressureRatio / isoExitPost.pressureRatio;
+      shockPreTempOverT0 = 1.0 / isoSup.temperatureRatio;
+      shockPostTempOverT0 = 1.0 / isoExitPost.temperatureRatio;
+      exitMach = shockDownstreamMach;
+      exitPressurePa = peNs;
+      note = `Throat is choked at M = 1. Normal shock stands at the exit plane (A_s/A* = A_e/A* = ${aeRatio.toFixed(4)}, schematic x/L = 1.000, M₁ = ${meSup.toFixed(3)} → M₂ = ${shockDownstreamMach.toFixed(3)}), matching back pressure P_b = ${peNs.toFixed(2)} Pa.`;
     } else if (Math.abs(pb - peSup) <= 1e-5 * p0) {
       regime = 'choked-ideally-expanded';
       regimeLabel = 'Choked — Design Ideally Expanded';
@@ -679,17 +989,19 @@ export function evaluateNozzleFlow(input: NozzleFlowInput): NozzleFlowResult {
     }
   }
 
-  // Generate smooth axial converging–diverging station profile x ∈ [-1, 1]
-  // Converging: A/A* from inletRatio (max(2.2, aeRatio)) down to 1.0 at x = 0.
-  // Diverging: A/A* from 1.0 at x = 0 up to aeRatio at x = 1.
+  // Generate axial converging–diverging station profile x ∈ [-1, 1]
+  // Converging: A/A* from inletRatio (max(2.2, 1.1*Ae/A*)) down to 1.0 at x = 0.
+  // Diverging: A/A* from 1.0 at x = 0 up to Ae/A* at x = 1 (schematic parabolic contour).
   const inletRatio = Math.max(2.2, aeRatio * 1.1);
   const steps = 64;
   const stations: NozzleStation[] = [];
   const p02Factor = shockTotalPressureRatio ?? 1.0;
-  let shockPlaced = false;
 
   for (let i = 0; i <= steps; i += 1) {
     const xNorm = -1 + (2 * i) / steps;
+    if (shockXNorm !== null && Math.abs(xNorm - shockXNorm) < 1e-9) {
+      continue; // Replaced by the exact paired pre-/post-shock stations below
+    }
     const areaRatio =
       xNorm <= 0
         ? 1.0 + (inletRatio - 1.0) * (xNorm * xNorm)
@@ -697,22 +1009,16 @@ export function evaluateNozzleFlow(input: NozzleFlowInput): NozzleFlowResult {
 
     let m: number;
     let pFactor = 1.0;
-    let isShockHere = false;
 
     if (regime === 'stagnant') {
       m = 0;
     } else if (regime === 'unchoked-subsonic') {
-      // Scale effective area ratio relative to virtual sonic throat
-      const aThroatOverAStarEff = (input.throatAreaM2 * aeRatio) / (input.throatAreaM2 * areaMachRatio(exitMach, gamma));
+      const aThroatOverAStarEff = aeRatio / areaMachRatio(exitMach, gamma);
       const localEffRatio = Math.max(1.0, areaRatio / aThroatOverAStarEff);
       m = solveMachFromAreaRatio(localEffRatio, 'subsonic', gamma);
     } else if (xNorm <= 0) {
       m = solveMachFromAreaRatio(areaRatio, 'subsonic', gamma);
-    } else if (regime === 'choked-shock-inside' && shockAreaRatio !== null && areaRatio >= shockAreaRatio) {
-      if (!shockPlaced) {
-        isShockHere = true;
-        shockPlaced = true;
-      }
+    } else if (shockXNorm !== null && xNorm > shockXNorm) {
       const effRatio = Math.max(1.0, areaRatio * p02Factor);
       m = solveMachFromAreaRatio(effRatio, 'subsonic', gamma);
       pFactor = p02Factor;
@@ -728,8 +1034,47 @@ export function evaluateNozzleFlow(input: NozzleFlowInput): NozzleFlowResult {
       pressureOverP0: pFactor / iso.pressureRatio,
       temperatureOverT0: 1.0 / iso.temperatureRatio,
       densityOverRho0: pFactor / iso.densityRatio,
-      isShockHere,
+      isShockHere: false,
     });
+  }
+
+  // Insert exact paired pre-/post-shock stations so the discontinuity is unsmoothed
+  if (
+    shockXNorm !== null &&
+    shockAreaRatio !== null &&
+    shockUpstreamMach !== null &&
+    shockDownstreamMach !== null &&
+    shockPrePressureOverP0 !== null &&
+    shockPostPressureOverP0 !== null &&
+    shockPreTempOverT0 !== null &&
+    shockPostTempOverT0 !== null &&
+    shockTotalPressureRatio !== null
+  ) {
+    const isoPre = computeIsentropicRatios(shockUpstreamMach, gamma);
+    const isoPost = computeIsentropicRatios(shockDownstreamMach, gamma);
+    const preStation: NozzleStation = {
+      xNorm: shockXNorm,
+      areaRatio: shockAreaRatio,
+      mach: shockUpstreamMach,
+      pressureOverP0: shockPrePressureOverP0,
+      temperatureOverT0: shockPreTempOverT0,
+      densityOverRho0: 1.0 / isoPre.densityRatio,
+      isShockHere: true,
+      shockSide: 'upstream',
+    };
+    const postStation: NozzleStation = {
+      xNorm: shockXNorm,
+      areaRatio: shockAreaRatio,
+      mach: shockDownstreamMach,
+      pressureOverP0: shockPostPressureOverP0,
+      temperatureOverT0: shockPostTempOverT0,
+      densityOverRho0: shockTotalPressureRatio / isoPost.densityRatio,
+      isShockHere: true,
+      shockSide: 'downstream',
+    };
+    let insertAt = stations.findIndex((s) => s.xNorm > shockXNorm!);
+    if (insertAt === -1) insertAt = stations.length;
+    stations.splice(insertAt, 0, preStation, postStation);
   }
 
   return {
@@ -750,7 +1095,13 @@ export function evaluateNozzleFlow(input: NozzleFlowInput): NozzleFlowResult {
     exitMach,
     exitPressurePa,
     shockAreaRatio,
+    shockXNorm,
     shockUpstreamMach,
+    shockDownstreamMach,
+    shockPrePressureOverP0,
+    shockPostPressureOverP0,
+    shockPreTempOverT0,
+    shockPostTempOverT0,
     shockTotalPressureRatio,
     stations,
     note,

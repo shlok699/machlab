@@ -7,9 +7,12 @@ import {
   evaluatePrandtlMeyerExpansion,
   obliqueShockMaxDeflection,
   prandtlMeyerMachFromNu,
+  prandtlMeyerMachFromNuSafe,
   prandtlMeyerMaxNuRad,
   prandtlMeyerNuRad,
+  samplePrandtlMeyerFanCharacteristics,
   solveMachFromAreaRatio,
+  solveMachFromAreaRatioSafe,
 } from '../src/physics';
 
 const DEG_PER_RAD = 180 / Math.PI;
@@ -192,5 +195,199 @@ describe('Compressible Flow Laboratory — Independent Reference Benchmarks', ()
         backPressurePa: 100_000,
       }),
     ).toThrow(RangeError);
+  });
+
+  it('samples exact nonlinear Prandtl-Meyer local characteristic directions (f = 0..1)', () => {
+    // Independent Python checks for M1 = 1.5, θ = 30°, γ = 1.4
+    const samples = samplePrandtlMeyerFanCharacteristics(1.5, 30, 1.4, 4);
+    expect(samples).toHaveLength(5);
+    const expected = [
+      { f: 0.0, M: 1.5, mu: 41.8103149, alpha: 41.8103149 },
+      { f: 0.25, M: 1.754529, mu: 34.74698555, alpha: 27.24698555 },
+      { f: 0.5, M: 2.01911217, mu: 29.6873704, alpha: 14.6873704 },
+      { f: 0.75, M: 2.30488678, mu: 25.71282634, alpha: 3.21282634 },
+      { f: 1.0, M: 2.62190297, mu: 22.42057559, alpha: -7.57942441 },
+    ];
+    for (let i = 0; i < expected.length; i += 1) {
+      expect(samples[i].fraction).toBeCloseTo(expected[i].f, 10);
+      expect(samples[i].mach).toBeCloseTo(expected[i].M, 6);
+      expect(samples[i].machAngleDeg).toBeCloseTo(expected[i].mu, 6);
+      expect(samples[i].characteristicAngleDeg).toBeCloseTo(expected[i].alpha, 6);
+    }
+    // Verify intermediate rays deviate materially from naive linear angle interpolation
+    const linearMid = 0.5 * (expected[0].alpha + expected[4].alpha);
+    expect(Math.abs(samples[2].characteristicAngleDeg - linearMid)).toBeGreaterThan(2.4);
+
+    // Reject invalid inputs
+    expect(() => samplePrandtlMeyerFanCharacteristics(0.95, 10, 1.4, 4)).toThrow(RangeError);
+    expect(() => samplePrandtlMeyerFanCharacteristics(1.5, -5, 1.4, 4)).toThrow(RangeError);
+    expect(() => samplePrandtlMeyerFanCharacteristics(1.5, 125, 1.4, 4)).toThrow(RangeError);
+    expect(() => samplePrandtlMeyerFanCharacteristics(1.5, 10, 1.4, 0)).toThrow(RangeError);
+    expect(() => samplePrandtlMeyerFanCharacteristics(Number.NaN, 10, 1.4, 4)).toThrow(RangeError);
+  });
+
+  it('inserts exact unsmoothed paired pre-/post-shock stations into de Laval nozzle profile data', () => {
+    const sh = evaluateNozzleFlow({
+      throatAreaM2: 0.01,
+      exitAreaRatio: 2.0,
+      stagnationPressurePa: 500_000,
+      stagnationTemperatureK: 300,
+      backPressurePa: 325_000,
+      gamma: 1.4,
+    });
+    expect(sh.shockAreaRatio).toBeCloseTo(1.62821302, 5);
+    expect(sh.shockXNorm).toBeCloseTo(0.7925989, 5);
+    expect(sh.shockUpstreamMach).toBeCloseTo(1.95670744, 6);
+    expect(sh.shockDownstreamMach).toBeCloseTo(0.58496626, 6);
+    expect(sh.shockPrePressureOverP0).toBeCloseTo(0.13669596, 6);
+    expect(sh.shockPostPressureOverP0).toBeCloseTo(0.58781375, 6);
+    expect(sh.shockPreTempOverT0).toBeCloseTo(0.56633454, 6);
+    expect(sh.shockPostTempOverT0).toBeCloseTo(0.93594653, 6);
+
+    const preIdx = sh.stations.findIndex((s) => s.shockSide === 'upstream');
+    const postIdx = sh.stations.findIndex((s) => s.shockSide === 'downstream');
+    expect(preIdx).toBeGreaterThan(0);
+    expect(postIdx).toBe(preIdx + 1);
+    expect(sh.stations[preIdx].xNorm).toBe(sh.shockXNorm);
+    expect(sh.stations[postIdx].xNorm).toBe(sh.shockXNorm);
+    expect(sh.stations[preIdx].isShockHere).toBe(true);
+    expect(sh.stations[postIdx].isShockHere).toBe(true);
+    expect(sh.stations[preIdx].mach).toBeCloseTo(1.95670744, 6);
+    expect(sh.stations[postIdx].mach).toBeCloseTo(0.58496626, 6);
+  });
+
+  it('handles nozzle regime-transition boundaries and converging-only choking (Ae/A* = 1)', () => {
+    const base = {
+      throatAreaM2: 0.01,
+      exitAreaRatio: 2.0,
+      stagnationPressurePa: 500_000,
+      stagnationTemperatureK: 300,
+      gamma: 1.4,
+    };
+    const ref = evaluateNozzleFlow({ ...base, backPressurePa: 325_000 });
+    expect(evaluateNozzleFlow({ ...base, backPressurePa: ref.subsonicExitPressurePa + 1 }).regime).toBe(
+      'unchoked-subsonic',
+    );
+    expect(evaluateNozzleFlow({ ...base, backPressurePa: ref.subsonicExitPressurePa - 1 }).regime).toBe(
+      'choked-shock-inside',
+    );
+    expect(
+      evaluateNozzleFlow({ ...base, backPressurePa: ref.normalShockAtExitBackPressurePa + 100 }).regime,
+    ).toBe('choked-shock-inside');
+    expect(
+      evaluateNozzleFlow({ ...base, backPressurePa: ref.normalShockAtExitBackPressurePa - 100 }).regime,
+    ).toBe('choked-overexpanded');
+    expect(evaluateNozzleFlow({ ...base, backPressurePa: ref.designExitPressurePa + 100 }).regime).toBe(
+      'choked-overexpanded',
+    );
+    expect(evaluateNozzleFlow({ ...base, backPressurePa: ref.designExitPressurePa - 100 }).regime).toBe(
+      'choked-underexpanded',
+    );
+
+    // Pure converging nozzle (Ae/A* = 1.0): choked sonic exit with no diverging shock
+    const conv = evaluateNozzleFlow({ ...base, exitAreaRatio: 1.0, backPressurePa: 150_000 });
+    expect(conv.choked).toBe(true);
+    expect(conv.regime).toBe('choked-underexpanded');
+    expect(conv.shockAreaRatio).toBeNull();
+    expect(conv.exitMach).toBe(1.0);
+    const convIdeal = evaluateNozzleFlow({ ...base, exitAreaRatio: 1.0, backPressurePa: conv.criticalPressurePa });
+    expect(convIdeal.regime).toBe('choked-ideally-expanded');
+    expect(convIdeal.shockAreaRatio).toBeNull();
+  });
+
+  it('distinguishes exact normal shock at exit plane from inside-nozzle shock and overexpanded flow', () => {
+    const base = {
+      throatAreaM2: 0.01,
+      exitAreaRatio: 2.0,
+      stagnationPressurePa: 500_000,
+      stagnationTemperatureK: 300,
+      gamma: 1.4,
+    };
+    const ref = evaluateNozzleFlow({ ...base, backPressurePa: 325_000 });
+    const peNs = ref.normalShockAtExitBackPressurePa;
+
+    // Small pressure offsets above peNs (tolerance is 1e-9 * P0 = 0.0005 Pa) stay inside nozzle
+    expect(evaluateNozzleFlow({ ...base, backPressurePa: peNs + 0.01 }).regime).toBe(
+      'choked-shock-inside',
+    );
+    expect(evaluateNozzleFlow({ ...base, backPressurePa: peNs + 1 }).regime).toBe(
+      'choked-shock-inside',
+    );
+    expect(evaluateNozzleFlow({ ...base, backPressurePa: peNs + 100 }).regime).toBe(
+      'choked-shock-inside',
+    );
+
+    // Exact shock-at-exit boundary (Pb = peNs)
+    const atExit = evaluateNozzleFlow({ ...base, backPressurePa: peNs });
+    expect(atExit.regime).toBe('choked-shock-at-exit');
+    expect(atExit.choked).toBe(true);
+    expect(atExit.shockAreaRatio).toBeCloseTo(2.0, 10);
+    expect(atExit.shockXNorm).toBe(1.0);
+    expect(atExit.shockUpstreamMach).toBeCloseTo(atExit.designSupersonicExitMach, 10);
+    expect(atExit.exitMach).toBeCloseTo(atExit.shockDownstreamMach!, 10);
+    expect(atExit.exitPressurePa).toBeCloseTo(peNs, 6);
+    expect(atExit.shockPrePressureOverP0).toBeCloseTo(
+      atExit.designExitPressurePa / base.stagnationPressurePa,
+      10,
+    );
+    expect(atExit.shockPostPressureOverP0).toBeCloseTo(peNs / base.stagnationPressurePa, 10);
+    const atExitPre = atExit.stations[atExit.stations.length - 2];
+    const atExitPost = atExit.stations[atExit.stations.length - 1];
+    expect(atExitPre.xNorm).toBe(1.0);
+    expect(atExitPre.shockSide).toBe('upstream');
+    expect(atExitPost.xNorm).toBe(1.0);
+    expect(atExitPost.shockSide).toBe('downstream');
+
+    // Small pressure offsets below peNs remain shock-free internally (overexpanded exit plume)
+    for (const delta of [0.01, 1, 100]) {
+      const below = evaluateNozzleFlow({ ...base, backPressurePa: peNs - delta });
+      expect(below.regime).toBe('choked-overexpanded');
+      expect(below.shockAreaRatio).toBeNull();
+      expect(below.exitMach).toBeCloseTo(atExit.designSupersonicExitMach, 10);
+    }
+
+    // Converging-only nozzle (Ae/A* = 1.0) never reports choked-shock-at-exit
+    const convAtCrit = evaluateNozzleFlow({
+      ...base,
+      exitAreaRatio: 1.0,
+      backPressurePa: ref.criticalPressurePa,
+    });
+    expect(convAtCrit.regime).toBe('choked-ideally-expanded');
+    expect(convAtCrit.shockAreaRatio).toBeNull();
+  });
+
+  it('reports BRACKET_FAILED and INVALID_INPUT cleanly instead of returning M = 10,000', () => {
+    // Area-Mach search ceiling at M = 1e4 is A/A* ≈ 4.62963e17 for γ = 1.4
+    const areaFail = solveMachFromAreaRatioSafe(1e30, 'supersonic', 1.4);
+    expect(areaFail.ok).toBe(false);
+    if (!areaFail.ok) expect(areaFail.errorCode).toBe('BRACKET_FAILED');
+    expect(() => solveMachFromAreaRatio(1e30, 'supersonic', 1.4)).toThrow(RangeError);
+
+    const areaNaN = solveMachFromAreaRatioSafe(Number.NaN, 'subsonic', 1.4);
+    expect(areaNaN.ok).toBe(false);
+    if (!areaNaN.ok) expect(areaNaN.errorCode).toBe('INVALID_INPUT');
+
+    const areaBadGamma = solveMachFromAreaRatioSafe(2.0, 'supersonic', 1.0);
+    expect(areaBadGamma.ok).toBe(false);
+    if (!areaBadGamma.ok) expect(areaBadGamma.errorCode).toBe('INVALID_INPUT');
+
+    // Prandtl-Meyer ceiling gap ν_max - ν(1e4) ≈ 0.02865° (5e-4 rad)
+    const nuMax = prandtlMeyerMaxNuRad(1.4);
+    const pmFail = prandtlMeyerMachFromNuSafe(nuMax - 1e-6, 1.4);
+    expect(pmFail.ok).toBe(false);
+    if (!pmFail.ok) expect(pmFail.errorCode).toBe('BRACKET_FAILED');
+    expect(() => prandtlMeyerMachFromNu(nuMax - 1e-6, 1.4)).toThrow(RangeError);
+
+    const pmOver = prandtlMeyerMachFromNuSafe(nuMax, 1.4);
+    expect(pmOver.ok).toBe(false);
+    if (!pmOver.ok) expect(pmOver.errorCode).toBe('INVALID_INPUT');
+
+    const pmInf = prandtlMeyerMachFromNuSafe(Number.POSITIVE_INFINITY, 1.4);
+    expect(pmInf.ok).toBe(false);
+    if (!pmInf.ok) expect(pmInf.errorCode).toBe('INVALID_INPUT');
+
+    const pmExpBracket = evaluatePrandtlMeyerExpansion(1.5, nuMax * DEG_PER_RAD - 11.90520883 - 0.001, 1.4);
+    expect(pmExpBracket.valid).toBe(false);
+    expect(pmExpBracket.downstreamMach).toBeNull();
   });
 });

@@ -296,16 +296,17 @@ export const EQUATION_CATALOG: readonly EquationRecord[] = [
   {
     id: 'prandtl-meyer',
     symbolTitle: 'Prandtl–Meyer Expansion Fan',
-    formula: 'ν(M) = √((γ+1)/(γ−1))·arctan(√(((γ−1)/(γ+1))(M²−1))) − arctan(√(M²−1))',
+    formula: 'ν(M) = √((γ+1)/(γ−1))·arctan(√(((γ−1)/(γ+1))(M²−1))) − arctan(√(M²−1))   |   α(f) = μ(f) − fθ',
     variables: [
-      { symbol: 'ν(M)', definition: 'Prandtl–Meyer expansion angle function', unit: 'rad or deg' },
+      { symbol: 'ν(M)', definition: 'Prandtl–Meyer expansion angle function (ν(f) = ν₁ + fθ)', unit: 'rad or deg' },
       { symbol: 'θ', definition: 'Convex corner turning angle (ν₂ = ν₁ + θ)', unit: 'rad or deg' },
+      { symbol: 'α(f)', definition: 'Exact local left-running C⁺ characteristic ray angle relative to freestream +x', unit: 'deg' },
     ],
     assumptions: [
       'Continuous, reversible (isentropic), steady 2D supersonic expansion around a sharp convex corner.',
-      'Calorically perfect ideal gas with constant γ.',
+      'Calorically perfect ideal gas with constant γ; local Mach wave angle μ(f) = arcsin(1/M(f)).',
     ],
-    validity: 'Strictly M₁ ≥ 1 and ν₂ < ν_max = (π/2)·(√((γ+1)/(γ−1)) − 1) (130.45° for γ = 1.4).',
+    validity: 'Strictly M₁ ≥ 1 and ν₂ < ν_max = (π/2)·(√((γ+1)/(γ−1)) − 1) (130.45° for γ = 1.4). Root search stops cleanly if M > 10,000.',
     limitations: [
       'Beyond ν_max, pressure and density theoretically approach zero (vacuum continuum breakdown).',
       'Ignores viscous boundary-layer thickness and rarefaction at low density.',
@@ -319,13 +320,14 @@ export const EQUATION_CATALOG: readonly EquationRecord[] = [
     variables: [
       { symbol: 'A/A*', definition: 'Local cross-sectional area normalized by sonic throat area', unit: '—' },
       { symbol: 'P*/P₀', definition: 'Critical choking pressure ratio (0.52828 for γ = 1.4)', unit: '—' },
-      { symbol: 'ṁ*', definition: 'Choked throat mass flow rate A*·P₀·√(γ/(R·T₀))·Γ(γ)', unit: 'kg/s' },
+      { symbol: 'ṁ*', definition: 'Choked throat mass flow rate A*·P₀·Γ(γ) / √(R·T₀), where Γ(γ) includes √γ', unit: 'kg/s' },
     ],
     assumptions: [
       'Quasi-1D steady, adiabatic, inviscid, calorically perfect ideal-gas duct flow.',
       'Normal shock inside diverging section is treated as infinitesimally thin and planar.',
+      'Plotted nozzle wall x/L uses a schematic parabolic contour A/A* = 1 + (A_e/A* − 1)·(x/L)²; solver results depend only on A/A*.',
     ],
-    validity: 'A/A* ≥ 1.0, M > 0, P_b ≥ 0.',
+    validity: 'A/A* ≥ 1.0, M > 0, P_b ≥ 0. Inverse root search reports BRACKET_FAILED above M = 10,000.',
     limitations: [
       'Neglects wall friction (Fanno flow), heat addition (Rayleigh flow), boundary-layer displacement, and 2D shock-train separation.',
     ],
@@ -333,19 +335,21 @@ export const EQUATION_CATALOG: readonly EquationRecord[] = [
   },
   {
     id: 'diatomic-vibration',
-    symbolTitle: 'Diatomic Harmonic-Oscillator Heat Capacity (Illustrative)',
-    formula: 'c_v(T)/R = 5/2 + Σ yᵢ·(θ_v,i/T)²·exp(θ_v,i/T) / (exp(θ_v,i/T) − 1)²',
+    symbolTitle: 'Binary N₂/O₂ Frozen vs. Vibrationally Relaxed Heat Capacity (Illustrative)',
+    formula: 'c_v(T)/R_mix = 5/2 + Σ yᵢ·(θ_v,i/T)²·exp(θ_v,i/T) / (exp(θ_v,i/T) − 1)²   |   R_mix = R / (Σ yᵢ Mᵢ)',
     variables: [
-      { symbol: 'c_v(T)/R', definition: 'Dimensionless constant-volume molar heat capacity', unit: '—' },
+      { symbol: 'M_mix, R_mix', definition: 'Consistent binary mixture molar mass (28.8583 g/mol) and gas constant (288.11 J/(kg·K), +0.369% vs US76 R_air)', unit: 'kg/mol, J/(kg·K)' },
+      { symbol: 'a_f, a_v', definition: 'Frozen-vibration (γ_f = 1.4) vs. vibrationally relaxed fixed-composition (γ_vib(T)) sound speed using R_mix', unit: 'm/s' },
       { symbol: 'θ_v,i', definition: 'Characteristic vibrational temperature (N₂: 3,393 K; O₂: 2,256 K textbook / 2,273.5 K NIST ω_e)', unit: 'K' },
-      { symbol: 'yᵢ', definition: 'Approximated diatomic mole fraction (0.788 N₂, 0.212 O₂)', unit: '—' },
+      { symbol: 'yᵢ', definition: 'Approximated diatomic mole fraction (0.788 N₂, 0.212 O₂; omits ~0.934% Ar & CO₂)', unit: '—' },
     ],
     assumptions: [
+      'Separates frozen-vibration fixed-composition (γ_f = 7/5, translation + rotation only) from vibrationally relaxed fixed-composition (harmonic oscillator, τ_vib ≪ τ_wave).',
       'Non-dissociating rigid-rotor harmonic oscillator excluding Ar/CO₂ trace species, anharmonicity, and electronic modes.',
     ],
-    validity: 'Educational illustration of vibrational onset (~600–2,000 K). NOT validated real-air equilibrium.',
+    validity: 'Educational illustration of vibrational onset (~600–2,000 K). NOT frozen when using γ_vib(T) and NOT chemical equilibrium.',
     limitations: [
-      'Does NOT model O₂/N₂ dissociation (> 2,000 K), NO chemistry, ionization (> 8,000 K), or equilibrium sound speed — requires NASA CEA / Cantera.',
+      'Does NOT model O₂/N₂ dissociation (> 2,000 K), NO chemistry, ionization (> 8,000 K), or chemical-equilibrium sound speed a_eq² = (∂p/∂ρ)|s,eq — requires an actual equilibrium thermochemistry calculation (NASA CEA / Cantera / Mutation++).',
     ],
     references: ['Anderson (2019)', 'NIST WebBook'],
   },
@@ -358,13 +362,13 @@ export const EQUATION_CATALOG: readonly EquationRecord[] = [
 export const SOLVER_STATUS_MATRIX: readonly SolverStatusRecord[] = [
   {
     id: 'machlab-core',
-    name: 'MACHLAB Physics Engine v1.1 (US76 + Compressible Flow Lab)',
+    name: 'MACHLAB Physics Engine v1.1.1 (US76 + Compressible Flow Lab)',
     organization: 'MACHLAB (Browser / TypeScript)',
     category: 'Standard Atmosphere & Quasi-1D/2D Gas Dynamics',
     status: 'integrated',
     executedInBrowser: true,
-    scope: 'Full US76 homosphere (−5 km to 86 km Z), Table 8 M/M₀, Sutherland viscosity, ideal-gas acoustics, isentropic stagnation, critical ratios, Area–Mach de Laval nozzle flow & choking, normal & oblique shocks (θ–β–M), Prandtl–Meyer expansions, WGS-84 AGM geodesy, and NIST unit conversions.',
-    limitations: 'Calorically perfect gas (constant γ), inviscid 1D/2D analytical models, no viscous boundary layers, no 3D CFD, no chemical equilibrium, no humidity.',
+    scope: 'Full US76 homosphere (−5 km to 86 km Z), Table 8 M/M₀, Sutherland viscosity, ideal-gas acoustics, isentropic stagnation, critical ratios, Area–Mach de Laval nozzle flow with exact paired shock station (including shock-at-exit boundary), bracket-safe inverse solvers, normal & oblique shocks (θ–β–M), exact local-characteristic Prandtl–Meyer expansions, consistent binary N₂/O₂ frozen-vibration vs. vibrationally relaxed approximation, WGS-84 AGM geodesy, and NIST unit conversions.',
+    limitations: 'No chemical equilibrium (dissociation/ionization), no 3D CFD, no viscous boundary layers, no empirical thermosphere (NRLMSISE/JB2008), no humidity.',
     url: '#reference',
   },
   {

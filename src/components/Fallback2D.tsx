@@ -53,8 +53,9 @@ export function Fallback2DMach({ mach, paused, reason }: Fallback2DMachProps) {
       // Exact acoustic wavelets
       const count = 14;
       for (let i = 0; i < count; i += 1) {
-        const phase = ((i / count) + simTime * 0.2) % 1;
+        const phase = ((((i / count) + simTime * 0.2) % 1) + 1) % 1;
         const r = phase * scale;
+        if (r <= 0) continue;
         const wx = cx - mach * r;
         ctx.strokeStyle = accent;
         ctx.globalAlpha = Math.pow(1 - phase, 1.3) * 0.65;
@@ -96,7 +97,7 @@ export function Fallback2DMach({ mach, paused, reason }: Fallback2DMachProps) {
 
     if (!isPaused) {
       const tick = (now: number) => {
-        const dt = Math.min(0.05, (now - last) / 1000);
+        const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
         last = now;
         simTime += dt;
         renderFrame();

@@ -2,17 +2,16 @@
  * Accessible 2D analytical visualizations for Compressible Flow Laboratory:
  *  - ObliqueShockContourCanvas (P/P₁ or T/T₁ exact piecewise field + shock/wedge geometry)
  *  - ThetaBetaCurveChart (θ–β–M analytical diagram with weak/strong branches)
- *  - ExpansionFanContourCanvas (exact centered Prandtl–Meyer fan P/P₁ or T/T₁ field)
- *  - NozzleCutawaySvg (converging–diverging de Laval cutaway shaded by P/P₀, T/T₀, or M)
- *  - NozzleProfileChart (axial M(x), P(x)/P₀, and T(x)/T₀ profiles)
+ *  - ExpansionFanContourCanvas (exact local characteristic Prandtl–Meyer fan P/P₁ or T/T₁ field)
+ *  - NozzleCutawaySvg (schematic parabolic de Laval cutaway with exact numerical shock plane)
+ *  - NozzleProfileChart (axial M(x), P(x)/P₀, and T(x)/T₀ profiles split across shock discontinuity)
  *
  * All thermodynamic and shock values come strictly from ../physics.
  */
 
 import { useEffect, useRef } from 'react';
 import {
-  computeIsentropicRatios,
-  prandtlMeyerMachFromNu,
+  samplePrandtlMeyerFanCharacteristics,
   type NozzleFlowResult,
   type ObliqueShockResult,
   type PrandtlMeyerResult,
@@ -308,70 +307,74 @@ export function ExpansionFanContourCanvas({
     const cy = 175;
     const radMax = 560;
     const turnRad = (result.turnDeg * Math.PI) / 180;
-    const mu1Rad = (result.forwardMachAngleDeg * Math.PI) / 180;
-    const iso1 = computeIsentropicRatios(result.upstreamMach, result.gamma);
 
     // Region 1 (upstream uniform)
     ctx.fillStyle = rgbStr(scalarToRgb(0.92));
     ctx.fillRect(0, 0, w, h);
 
     if (result.valid && result.downstreamMach !== null && result.rearwardMachAngleRelFreestreamDeg !== null) {
+      let samples: ReturnType<typeof samplePrandtlMeyerFanCharacteristics>;
+      try {
+        samples = samplePrandtlMeyerFanCharacteristics(
+          result.upstreamMach,
+          result.turnDeg,
+          result.gamma,
+          48,
+        );
+      } catch {
+        samples = [];
+      }
+
       const rearRelRad = (result.rearwardMachAngleRelFreestreamDeg * Math.PI) / 180;
       const valPost =
         metric === 'pressure' ? (result.pressureRatioP2P1 ?? 1) : (result.temperatureRatioT2T1 ?? 1);
 
-      // Draw exact angular wedges across the centered Prandtl-Meyer fan (physics y-up coords)
-      const wedges = 48;
-      const nu1Rad = (result.nu1Deg * Math.PI) / 180;
-      // Upstream horizontal wall goes from x=0..cx at y=cy; downstream wall tilts DOWN by +turnRad in canvas!
-      // Leading Mach wave angle above +X: +mu1Rad (canvas: -mu1Rad).
-      // Trailing Mach wave angle relative to +X: rearRelRad = mu2 - turnRad (canvas: -rearRelRad).
-      for (let i = 0; i < wedges; i += 1) {
-        const f0 = i / wedges;
-        const f1 = (i + 1) / wedges;
-        const ang0 = mu1Rad - f0 * (mu1Rad - rearRelRad);
-        const ang1 = mu1Rad - f1 * (mu1Rad - rearRelRad);
-        const nuMid = nu1Rad + (0.5 * (f0 + f1)) * turnRad;
-        const mMid = prandtlMeyerMachFromNu(nuMid, result.gamma);
-        const isoMid = computeIsentropicRatios(mMid, result.gamma);
-        const ratioMid =
-          metric === 'pressure'
-            ? iso1.pressureRatio / isoMid.pressureRatio
-            : iso1.temperatureRatio / isoMid.temperatureRatio;
-        const norm = Math.max(0, Math.min(1, (ratioMid - valPost) / Math.max(0.05, 1.0 - valPost)));
-        ctx.fillStyle = rgbStr(scalarToRgb(norm * 0.92));
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + Math.cos(ang0) * radMax, cy - Math.sin(ang0) * radMax);
-        ctx.lineTo(cx + Math.cos(ang1) * radMax, cy - Math.sin(ang1) * radMax);
-        ctx.closePath();
-        ctx.fill();
+      if (samples.length > 1) {
+        // Exact centered Prandtl–Meyer fan wedges: ν(f)=ν₁+fθ, M(f)=ν⁻¹(ν(f)), α(f)=μ(f)−fθ
+        for (let i = 0; i < samples.length - 1; i += 1) {
+          const s0 = samples[i];
+          const s1 = samples[i + 1];
+          const ang0 = (s0.characteristicAngleDeg * Math.PI) / 180;
+          const ang1 = (s1.characteristicAngleDeg * Math.PI) / 180;
+          const ratioMid =
+            metric === 'pressure'
+              ? 0.5 * (s0.pressureOverP1 + s1.pressureOverP1)
+              : 0.5 * (s0.temperatureOverT1 + s1.temperatureOverT1);
+          const norm = Math.max(0, Math.min(1, (ratioMid - valPost) / Math.max(0.05, 1.0 - valPost)));
+          ctx.fillStyle = rgbStr(scalarToRgb(norm * 0.92));
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + Math.cos(ang0) * radMax, cy - Math.sin(ang0) * radMax);
+          ctx.lineTo(cx + Math.cos(ang1) * radMax, cy - Math.sin(ang1) * radMax);
+          ctx.closePath();
+          ctx.fill();
+        }
       }
 
-      // Downstream uniform region between trailing wave and expanded wall (-turnRad in physics => +turnRad canvas)
+      // Downstream uniform region between trailing wave (-rearRelRad in canvas) and wall (+turnRad)
       ctx.fillStyle = rgbStr(scalarToRgb(0));
       ctx.beginPath();
       ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + Math.cos(rearRelRad) * radMax, cy - Math.sin(rearRelRad) * radMax);
-      ctx.lineTo(w, h);
-      ctx.lineTo(cx + Math.cos(turnRad) * radMax, cy + Math.sin(turnRad) * radMax);
+      ctx.arc(cx, cy, radMax, -rearRelRad, turnRad, false);
       ctx.closePath();
       ctx.fill();
 
-      // Fan Mach wave rays
-      ctx.strokeStyle = 'rgba(238,243,249,0.58)';
-      ctx.lineWidth = 1.1;
-      for (let i = 0; i <= 6; i += 1) {
-        const ang = mu1Rad - (i / 6) * (mu1Rad - rearRelRad);
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + Math.cos(ang) * radMax, cy - Math.sin(ang) * radMax);
-        ctx.stroke();
+      // Exact characteristic Mach wave rays (every 8th sample across f = 0..1)
+      if (samples.length > 1) {
+        ctx.strokeStyle = 'rgba(238,243,249,0.58)';
+        ctx.lineWidth = 1.1;
+        for (let i = 0; i < samples.length; i += 8) {
+          const ang = (samples[i].characteristicAngleDeg * Math.PI) / 180;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + Math.cos(ang) * radMax, cy - Math.sin(ang) * radMax);
+          ctx.stroke();
+        }
       }
 
       // Labels
       ctx.fillStyle = 'rgba(5,8,15,0.78)';
-      ctx.fillRect(14, 16, 170, 44);
+      ctx.fillRect(14, 16, 178, 44);
       ctx.fillStyle = '#eef3f9';
       ctx.font = '600 12px "IBM Plex Mono", monospace';
       ctx.fillText(`M₁ = ${result.upstreamMach.toFixed(2)}`, 24, 34);
@@ -384,13 +387,25 @@ export function ExpansionFanContourCanvas({
       ctx.fillText(`${metric === 'pressure' ? 'P₂/P₁' : 'T₂/T₁'} = ${valPost.toFixed(3)}`, w - 186, 52);
     } else {
       ctx.fillStyle = 'rgba(5,8,15,0.85)';
-      ctx.fillRect(24, 24, 460, 52);
+      ctx.fillRect(24, 24, 500, 54);
       ctx.fillStyle = '#fcd34d';
       ctx.font = '600 13px "IBM Plex Mono", monospace';
-      ctx.fillText(`VACUUM LIMIT EXCEEDED (ν₂ = ${result.nu2Deg.toFixed(1)}° ≥ ν_max ${result.nuMaxDeg.toFixed(1)}°)`, 34, 47);
+      ctx.fillText(
+        result.nu2Deg >= result.nuMaxDeg
+          ? `VACUUM LIMIT EXCEEDED (ν₂ = ${result.nu2Deg.toFixed(1)}° ≥ ν_max ${result.nuMaxDeg.toFixed(1)}°)`
+          : `BRACKET CEILING EXCEEDED (ν₂ = ${result.nu2Deg.toFixed(3)}°, M > 10,000)`,
+        34,
+        47,
+      );
       ctx.fillStyle = '#b4c2d6';
       ctx.font = '400 11px "IBM Plex Mono", monospace';
-      ctx.fillText('Continuum ideal-gas expansion terminates at zero density/pressure.', 34, 65);
+      ctx.fillText(
+        result.nu2Deg >= result.nuMaxDeg
+          ? 'Continuum ideal-gas expansion terminates at zero density/pressure.'
+          : 'Target Mach exceeds numerical root-search bracket ceiling.',
+        34,
+        66,
+      );
     }
 
     // Solid convex corner body
@@ -430,7 +445,7 @@ export function ExpansionFanContourCanvas({
     <canvas
       ref={canvasRef}
       role="img"
-      aria-label={`Centered Prandtl-Meyer expansion fan ${metric} contour from Mach ${result.upstreamMach.toFixed(2)} around a ${result.turnDeg.toFixed(1)} degree corner`}
+      aria-label={`Centered Prandtl-Meyer expansion fan ${metric} contour with exact local characteristic angles from Mach ${result.upstreamMach.toFixed(2)} around a ${result.turnDeg.toFixed(1)} degree corner`}
       style={{ inlineSize: '100%', blockSize: 'auto', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}
     />
   );
@@ -462,25 +477,32 @@ export function NozzleCutawaySvg({
     return rgbStr(scalarToRgb(val));
   };
 
-  const shockStation = result.stations.find((s) => s.isShockHere);
+  const hasShock =
+    result.shockXNorm !== null &&
+    result.shockAreaRatio !== null &&
+    result.shockUpstreamMach !== null &&
+    result.shockDownstreamMach !== null;
 
   return (
     <svg
       viewBox={`0 0 ${W} ${H}`}
       role="img"
-      aria-label={`Converging-diverging nozzle cutaway showing ${result.regimeLabel}, exit Mach ${result.exitMach.toFixed(2)}`}
+      aria-label={`Schematic parabolic converging-diverging nozzle cutaway showing ${result.regimeLabel}, exit Mach ${result.exitMach.toFixed(2)}${hasShock ? `, normal shock at area ratio ${result.shockAreaRatio!.toFixed(3)}` : ''}`}
       style={{ inlineSize: '100%', blockSize: 'auto', background: 'rgba(5,8,15,0.72)', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}
     >
-      {/* Station strips */}
+      {/* Station strips (skip zero-width jump between paired upstream/downstream shock stations) */}
       {result.stations.slice(0, -1).map((s, idx) => {
         const next = result.stations[idx + 1];
+        if (s.shockSide === 'upstream' && next.shockSide === 'downstream') {
+          return null;
+        }
         const x0 = sx(s.xNorm);
         const x1 = sx(next.xNorm);
         const h0 = halfH(s.areaRatio);
         const h1 = halfH(next.areaRatio);
         return (
           <polygon
-            key={s.xNorm}
+            key={`${s.xNorm}-${s.shockSide ?? 'cont'}`}
             points={`${x0.toFixed(1)},${(cy - h0).toFixed(1)} ${x1.toFixed(1)},${(cy - h1).toFixed(1)} ${x1.toFixed(1)},${(cy + h1).toFixed(1)} ${x0.toFixed(1)},${(cy + h0).toFixed(1)}`}
             fill={fillFor(s)}
             stroke={fillFor(s)}
@@ -489,7 +511,7 @@ export function NozzleCutawaySvg({
         );
       })}
 
-      {/* Upper & lower walls */}
+      {/* Upper & lower walls (schematic parabolic contour) */}
       <polyline
         fill="none"
         stroke="#cbd5e1"
@@ -509,26 +531,26 @@ export function NozzleCutawaySvg({
         Throat A* {result.choked ? '(M = 1.00)' : '(subsonic)'}
       </text>
 
-      {/* Normal shock plane if inside nozzle */}
-      {shockStation && (
+      {/* Normal shock plane at exact numerical shockXNorm / shockAreaRatio */}
+      {hasShock && (
         <g>
           <line
-            x1={sx(shockStation.xNorm)}
-            y1={cy - halfH(shockStation.areaRatio)}
-            x2={sx(shockStation.xNorm)}
-            y2={cy + halfH(shockStation.areaRatio)}
+            x1={sx(result.shockXNorm!)}
+            y1={cy - halfH(result.shockAreaRatio!)}
+            x2={sx(result.shockXNorm!)}
+            y2={cy + halfH(result.shockAreaRatio!)}
             stroke="#eef3f9"
             strokeWidth="3.5"
           />
           <text
-            x={sx(shockStation.xNorm)}
+            x={W - padX}
             y={H - 12}
-            textAnchor="middle"
+            textAnchor="end"
             fill="#fda4af"
-            fontSize="10.5"
+            fontSize="10"
             fontFamily="IBM Plex Mono, monospace"
           >
-            Normal shock (M₁={result.shockUpstreamMach?.toFixed(2)})
+            Shock A_s/A*={result.shockAreaRatio!.toFixed(3)} · x/L={result.shockXNorm!.toFixed(2)} (M₁={result.shockUpstreamMach!.toFixed(2)}→{result.shockDownstreamMach!.toFixed(2)})
           </text>
         </g>
       )}
@@ -537,8 +559,8 @@ export function NozzleCutawaySvg({
       <text x={W - padX} y={22} textAnchor="end" fill="#7dd3fc" fontSize="10.5" fontFamily="IBM Plex Mono, monospace">
         Exit M_e = {result.exitMach.toFixed(2)}
       </text>
-      <text x={padX} y={H - 12} fill="#94a3b8" fontSize="10" fontFamily="IBM Plex Mono, monospace">
-        Stagnation inlet (P₀, T₀)
+      <text x={padX} y={H - 12} fill="#94a3b8" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
+        Schematic parabolic contour
       </text>
     </svg>
   );
@@ -556,11 +578,33 @@ export function NozzleProfileChart({ result }: { result: NozzleFlowResult }) {
   const syM = (m: number) => padT + (H - padT - padB) * (1 - m / maxM);
   const syR = (r: number) => padT + (H - padT - padB) * (1 - r);
 
+  // Split curves cleanly across the normal shock pair to avoid smoothing across the jump
+  const preEndIdx = result.stations.findIndex((s) => s.shockSide === 'upstream');
+  const postStartIdx = result.stations.findIndex((s) => s.shockSide === 'downstream');
+  const hasSplit =
+    preEndIdx >= 0 &&
+    postStartIdx === preEndIdx + 1 &&
+    result.shockXNorm !== null &&
+    result.shockUpstreamMach !== null &&
+    result.shockDownstreamMach !== null &&
+    result.shockPrePressureOverP0 !== null &&
+    result.shockPostPressureOverP0 !== null &&
+    result.shockPreTempOverT0 !== null &&
+    result.shockPostTempOverT0 !== null;
+
+  const preStations = hasSplit ? result.stations.slice(0, preEndIdx + 1) : result.stations;
+  const postStations = hasSplit ? result.stations.slice(postStartIdx) : [];
+
+  const polyPoints = (
+    pts: readonly NozzleFlowResult['stations'][number][],
+    yFn: (s: NozzleFlowResult['stations'][number]) => number,
+  ) => pts.map((s) => `${sx(s.xNorm).toFixed(1)},${yFn(s).toFixed(1)}`).join(' ');
+
   return (
     <svg
       viewBox={`0 0 ${W} ${H}`}
       role="img"
-      aria-label="Axial profiles of Mach number, static pressure ratio, and temperature ratio across the converging-diverging nozzle"
+      aria-label={`Axial profiles of Mach number, static pressure ratio, and temperature ratio across the converging-diverging nozzle${hasSplit ? ` with unsmoothed normal shock discontinuity at A_s/A* ${result.shockAreaRatio?.toFixed(3)}` : ''}`}
       style={{ inlineSize: '100%', blockSize: 'auto', background: 'rgba(5,8,15,0.68)', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}
     >
       <line x1={padL} y1={padT} x2={padL} y2={H - padB} stroke="#475e7d" />
@@ -568,10 +612,26 @@ export function NozzleProfileChart({ result }: { result: NozzleFlowResult }) {
       <line x1={padL} y1={H - padB} x2={W - padR} y2={H - padB} stroke="#475e7d" />
       <line x1={sx(0)} y1={padT} x2={sx(0)} y2={H - padB} stroke="rgba(148,179,219,0.22)" strokeDasharray="4 4" />
 
-      {/* Curves */}
-      <polyline fill="none" stroke="#38bdf8" strokeWidth="2.3" points={result.stations.map((s) => `${sx(s.xNorm).toFixed(1)},${syM(s.mach).toFixed(1)}`).join(' ')} />
-      <polyline fill="none" stroke="#34d399" strokeWidth="2.1" points={result.stations.map((s) => `${sx(s.xNorm).toFixed(1)},${syR(s.pressureOverP0).toFixed(1)}`).join(' ')} />
-      <polyline fill="none" stroke="#f59e0b" strokeWidth="2.0" strokeDasharray="6 3" points={result.stations.map((s) => `${sx(s.xNorm).toFixed(1)},${syR(s.temperatureOverT0).toFixed(1)}`).join(' ')} />
+      {/* Pre-shock or continuous curves */}
+      <polyline fill="none" stroke="#38bdf8" strokeWidth="2.3" points={polyPoints(preStations, (s) => syM(s.mach))} />
+      <polyline fill="none" stroke="#34d399" strokeWidth="2.1" points={polyPoints(preStations, (s) => syR(s.pressureOverP0))} />
+      <polyline fill="none" stroke="#f59e0b" strokeWidth="2.0" strokeDasharray="6 3" points={polyPoints(preStations, (s) => syR(s.temperatureOverT0))} />
+
+      {/* Post-shock curves + vertical dashed discontinuity connectors */}
+      {hasSplit && (
+        <g>
+          <line x1={sx(result.shockXNorm!)} y1={padT} x2={sx(result.shockXNorm!)} y2={H - padB} stroke="rgba(251,113,133,0.4)" strokeDasharray="3 3" strokeWidth="1.2" />
+          <line x1={sx(result.shockXNorm!)} y1={syM(result.shockUpstreamMach!)} x2={sx(result.shockXNorm!)} y2={syM(result.shockDownstreamMach!)} stroke="#38bdf8" strokeDasharray="2 3" strokeWidth="1.5" />
+          <line x1={sx(result.shockXNorm!)} y1={syR(result.shockPrePressureOverP0!)} x2={sx(result.shockXNorm!)} y2={syR(result.shockPostPressureOverP0!)} stroke="#34d399" strokeDasharray="2 3" strokeWidth="1.5" />
+          <line x1={sx(result.shockXNorm!)} y1={syR(result.shockPreTempOverT0!)} x2={sx(result.shockXNorm!)} y2={syR(result.shockPostTempOverT0!)} stroke="#f59e0b" strokeDasharray="2 3" strokeWidth="1.5" />
+          <polyline fill="none" stroke="#38bdf8" strokeWidth="2.3" points={polyPoints(postStations, (s) => syM(s.mach))} />
+          <polyline fill="none" stroke="#34d399" strokeWidth="2.1" points={polyPoints(postStations, (s) => syR(s.pressureOverP0))} />
+          <polyline fill="none" stroke="#f59e0b" strokeWidth="2.0" strokeDasharray="6 3" points={polyPoints(postStations, (s) => syR(s.temperatureOverT0))} />
+          <text x={Math.min(W - padR - 4, sx(result.shockXNorm!) - 4)} y={padT + 12} textAnchor="end" fill="#fda4af" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
+            Shock A_s/A*={result.shockAreaRatio?.toFixed(3)}
+          </text>
+        </g>
+      )}
 
       {/* Legend */}
       <text x={padL + 8} y={padT + 12} fill="#7dd3fc" fontSize="10" fontFamily="IBM Plex Mono, monospace">─ M(x)</text>
@@ -584,7 +644,7 @@ export function NozzleProfileChart({ result }: { result: NozzleFlowResult }) {
       {[0, 0.5, 1].map((r) => (
         <text key={r} x={W - padR + 8} y={syR(r) + 4} textAnchor="start" fill="#94a3b8" fontSize="10" fontFamily="IBM Plex Mono, monospace">{r.toFixed(1)}</text>
       ))}
-      <text x={sx(0)} y={H - 10} textAnchor="middle" fill="#b4c2d6" fontSize="10" fontFamily="IBM Plex Mono, monospace">Throat (x/L = 0)</text>
+      <text x={sx(0)} y={H - 10} textAnchor="middle" fill="#b4c2d6" fontSize="10" fontFamily="IBM Plex Mono, monospace">Throat (x/L = 0 · schematic)</text>
       <text x={padL} y={H - 10} fill="#94a3b8" fontSize="10" fontFamily="IBM Plex Mono, monospace">Inlet</text>
       <text x={W - padR} y={H - 10} textAnchor="end" fill="#94a3b8" fontSize="10" fontFamily="IBM Plex Mono, monospace">Exit</text>
     </svg>

@@ -165,11 +165,14 @@ export function ReferenceLibraryPage() {
           <article className="panel stack-sm">
             <h3 className="panel-title">Frozen vs. Equilibrium Sound Speed</h3>
             <p style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
-              At high temperatures (&gt; 800 K), acoustic perturbations interact with vibrational
-              relaxation and chemical reaction rates. <strong>Frozen sound speed</strong> assumes
-              composition stays fixed across the wave (always faster); <strong>equilibrium sound
-              speed</strong> assumes instantaneous chemical equilibration (slower). MACHLAB uses the
-              calorically perfect constant-γ acoustic speed only.
+              At high temperatures (&gt; 600–800 K), acoustic perturbations couple with vibrational
+              relaxation and chemistry. <strong>Frozen-vibration sound speed</strong> keeps both
+              composition and vibration fixed (<code>γ_f = 1.400</code>);{' '}
+              <strong>vibrationally relaxed fixed-composition</strong> equilibrates vibration only
+              (<code>γ_vib(T) ≤ γ_f</code> — illustrative in the Flow Lab);{' '}
+              <strong>chemical-equilibrium sound speed</strong> (
+              <code>a_eq² = (∂p/∂ρ)|s,eq</code>) requires an actual equilibrium thermochemistry
+              calculation (external NASA CEA / Cantera required; not computed in MACHLAB).
             </p>
           </article>
           <article className="panel stack-sm">
@@ -203,23 +206,23 @@ export function ReferenceLibraryPage() {
         <figure className="chart-figure">
           <div className="panel">
             <div className="row-wrap" style={{ justifyContent: 'space-between', marginBlockEnd: '0.45rem' }}>
-              <h3 style={{ fontSize: '1rem' }}>Calorically Perfect vs. Thermally Perfect Diatomic Air γ(T)</h3>
-              <span className="status-tag status-tag--amber">Illustrative (No Dissociation)</span>
+              <h3 style={{ fontSize: '1rem' }}>Frozen-Vibration γ_f vs. Vibrationally Relaxed γ_vib(T)</h3>
+              <span className="status-tag status-tag--amber">Illustrative (Fixed Comp.)</span>
             </div>
-            <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Comparison of constant gamma 1.4 versus temperature-dependent harmonic-oscillator diatomic gamma from 200 K to 2000 K" style={{ inlineSize: '100%', maxInlineSize: '680px', blockSize: 'auto', background: 'rgba(5,8,15,0.55)', borderRadius: '6px' }}>
+            <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Comparison of frozen-vibration gamma 1.4 versus temperature-dependent vibrationally relaxed fixed-composition harmonic-oscillator gamma from 200 K to 2000 K" style={{ inlineSize: '100%', maxInlineSize: '680px', blockSize: 'auto', background: 'rgba(5,8,15,0.55)', borderRadius: '6px' }}>
               <line x1={padL} y1={padT} x2={padL} y2={H - padB} stroke="#475e7d" />
               <line x1={padL} y1={H - padB} x2={W - padR} y2={H - padB} stroke="#475e7d" />
               {/* Constant gamma = 1.4 reference */}
               <line x1={sx(200)} y1={sy(1.4)} x2={sx(2000)} y2={sy(1.4)} stroke="#38bdf8" strokeDasharray="6 4" strokeWidth="2" />
-              <text x={W - padR - 6} y={sy(1.4) - 6} textAnchor="end" fill="#7dd3fc" fontSize="10.5" fontFamily="IBM Plex Mono, monospace">Calorically perfect γ = 1.400</text>
-              {/* Thermally perfect rigid-rotor harmonic oscillator */}
+              <text x={W - padR - 6} y={sy(1.4) - 6} textAnchor="end" fill="#7dd3fc" fontSize="10.5" fontFamily="IBM Plex Mono, monospace">Frozen-vibration γ_f = 1.400</text>
+              {/* Vibrationally relaxed fixed-composition rigid-rotor harmonic oscillator */}
               <polyline
                 fill="none"
                 stroke="#f59e0b"
                 strokeWidth="2.4"
                 points={gammaCurve.map((p) => `${sx(p.T).toFixed(1)},${sy(p.gamma).toFixed(1)}`).join(' ')}
               />
-              <text x={W - padR - 6} y={sy(gammaCurve[gammaCurve.length - 1].gamma) - 8} textAnchor="end" fill="#fcd34d" fontSize="10.5" fontFamily="IBM Plex Mono, monospace">Harmonic-oscillator γ(T)</text>
+              <text x={W - padR - 6} y={sy(gammaCurve[gammaCurve.length - 1].gamma) - 8} textAnchor="end" fill="#fcd34d" fontSize="10.5" fontFamily="IBM Plex Mono, monospace">Vib. relaxed γ_vib(T)</text>
               {[200, 600, 1000, 1400, 1800, 2000].map((T) => (
                 <text key={T} x={sx(T)} y={H - padB + 16} textAnchor="middle" fill="#94a3b8" fontSize="10" fontFamily="IBM Plex Mono, monospace">{T} K</text>
               ))}
@@ -230,7 +233,8 @@ export function ReferenceLibraryPage() {
           </div>
           <figcaption className="chart-figcaption">
             Simplified textbook rigid-rotor harmonic-oscillator estimate (78.8% N₂ with θᵥ = 3,393 K,
-            21.2% O₂ with θᵥ = 2,256 K). Excludes O₂/N₂ dissociation and ionization — NOT NASA CEA output.
+            21.2% O₂ with θᵥ = 2,256 K; fixed composition). Distinct from frozen vibration and NOT
+            chemical equilibrium / NASA CEA output.
           </figcaption>
         </figure>
       </section>

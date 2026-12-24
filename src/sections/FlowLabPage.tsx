@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   EQUATION_CATALOG,
   FROZEN_VS_EQUILIBRIUM_COMPARISON,
+  SOUND_SPEED_MODELS_COMPARISON,
   US76,
   computeAtmosphere,
   computeCriticalRatios,
@@ -331,7 +332,9 @@ export function FlowLabPage({ sharedMach, onSharedMachChange, sharedAltitudeM }:
               </div>
               <ExpansionFanContourCanvas result={expansionResult} metric={contourMetric} />
               <p className="field-hint">
-                Exact analytical centered simple-wave region interpolating local Mach number M(φ) via ν(M) = ν₁ + Δφ. Zero entropy rise (P₀₂/P₀₁ = 1).
+                Exact centered simple-wave region using local characteristic geometry: ν(f) = ν₁ + fθ,
+                M(f) = ν⁻¹(ν(f), γ), μ(f) = arcsin(1/M(f)), and ray angle α(f) = μ(f) − fθ relative
+                to freestream +x. Zero entropy rise (P₀₂/P₀₁ = 1).
               </p>
             </div>
 
@@ -351,7 +354,7 @@ export function FlowLabPage({ sharedMach, onSharedMachChange, sharedAltitudeM }:
                 </label>
                 <input id="pm-turn" className="range-input" type="range" min="0" max="120" step="1" value={turnDeg} onChange={(e) => setTurnDeg(Number(e.target.value))} />
               </div>
-              {expansionResult.exceedsVacuumLimit && (
+              {!expansionResult.valid && (
                 <div role="alert" className="warning-banner warning-banner--error">
                   <span>{expansionResult.note}</span>
                 </div>
@@ -375,7 +378,9 @@ export function FlowLabPage({ sharedMach, onSharedMachChange, sharedAltitudeM }:
                 <div className="metric-box">
                   <span className="metric-label">ν_max (γ={gamma.toFixed(2)})</span>
                   <span className="metric-value">{expansionResult.nuMaxDeg.toFixed(2)}°</span>
-                  <span className="metric-note">μ₁={expansionResult.forwardMachAngleDeg.toFixed(1)}°</span>
+                  <span className="metric-note">
+                    α₁={expansionResult.forwardMachAngleDeg.toFixed(1)}° · α₂={expansionResult.rearwardMachAngleRelFreestreamDeg?.toFixed(1) ?? '—'}°
+                  </span>
                 </div>
               </div>
             </div>
@@ -398,7 +403,10 @@ export function FlowLabPage({ sharedMach, onSharedMachChange, sharedAltitudeM }:
               </div>
               <NozzleCutawaySvg result={nozzleResult} colorBy={contourMetric} />
               <NozzleProfileChart result={nozzleResult} />
-              <p className="field-hint">{nozzleResult.note}</p>
+              <p className="field-hint">
+                {nozzleResult.note} Axial wall shape is a schematic parabolic contour A/A* = 1 + (A_e/A* − 1)·(x/L)²;
+                numerical results are strictly functions of area ratio A/A*.
+              </p>
             </div>
 
             <div className="panel stack">
@@ -459,6 +467,15 @@ export function FlowLabPage({ sharedMach, onSharedMachChange, sharedAltitudeM }:
                   <span className="metric-value" style={{ fontSize: '0.95rem' }}>{nozzleResult.regimeLabel}</span>
                   <span className="metric-note">M_e = {nozzleResult.exitMach.toFixed(3)}</span>
                 </div>
+                {nozzleResult.shockAreaRatio !== null && (
+                  <div className="metric-box metric-box--accent-coral">
+                    <span className="metric-label">Shock A_s / A*</span>
+                    <span className="metric-value">{nozzleResult.shockAreaRatio.toFixed(4)}</span>
+                    <span className="metric-note">
+                      x/L = {nozzleResult.shockXNorm?.toFixed(3)} · M₁={nozzleResult.shockUpstreamMach?.toFixed(2)} → M₂={nozzleResult.shockDownstreamMach?.toFixed(2)}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -471,33 +488,39 @@ export function FlowLabPage({ sharedMach, onSharedMachChange, sharedAltitudeM }:
         <div role="tabpanel" id="flow-panel-thermo" aria-labelledby="flow-tab-thermo" className="stack">
           <div role="note" className="warning-banner warning-banner--warning">
             <span>
-              <strong>Illustrative Model Only — Not Validated Real-Air NASA CEA Output:</strong>{' '}
-              The harmonic-oscillator curve below excludes anharmonicity, NO formation, O₂/N₂
-              dissociation (&gt; 2,000 K), and ionization (&gt; 8,000 K). Chemical equilibrium
-              requires an external backend (NASA CEA, Cantera, or Mutation++).
+              <strong>Illustrative Fixed-Composition Model — Not Chemical Equilibrium (NASA CEA):</strong>{' '}
+              The curve below shows a <strong>vibrationally relaxed, fixed-composition</strong> binary
+              N₂/O₂ harmonic-oscillator approximation (NOT frozen vibration and NOT chemical equilibrium).
+              It excludes anharmonicity, Ar/CO₂ trace gases, NO formation, O₂/N₂ dissociation (&gt; 2,000 K),
+              and ionization (&gt; 8,000 K). Chemical-equilibrium sound speed requires an external backend
+              (NASA CEA, Cantera, or Mutation++).
             </span>
           </div>
 
           <div className="split-layout split-layout--stage-wide">
             <div className="panel stack">
-              <h2 className="panel-title">Temperature-Dependent γ(T) &amp; Vibrational c_v(T)/R</h2>
+              <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+                <h2 className="panel-title" style={{ margin: 0 }}>Frozen γ_f vs. Vibrationally Relaxed γ_vib(T)</h2>
+                <span className="status-tag status-tag--amber">Binary N₂/O₂ · Fixed Comp.</span>
+              </div>
               <svg
                 viewBox="0 0 600 260"
                 role="img"
-                aria-label="Illustrative harmonic-oscillator gamma of T curve from 200 K to 3500 K with dissociation onset shaded"
+                aria-label="Comparison of frozen-vibration gamma 1.400 versus illustrative vibrationally relaxed fixed-composition binary N2/O2 harmonic-oscillator gamma of T from 200 K to 3500 K with dissociation onset shaded"
                 style={{ inlineSize: '100%', blockSize: 'auto', background: 'rgba(5,8,15,0.68)', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}
               >
                 {/* Dissociation onset band (> 2,000 K) */}
                 <rect x={54 + ((2000 - 200) / 3300) * 522} y={20} width={((3500 - 2000) / 3300) * 522} height={200} fill="rgba(251,113,133,0.12)" />
-                <text x={54 + ((2080 - 200) / 3300) * 522} y={36} fill="#fda4af" fontSize="10" fontFamily="IBM Plex Mono, monospace">Dissociation onset (&gt; 2,000 K): CEA required</text>
+                <text x={570} y={36} textAnchor="end" fill="#fda4af" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">Dissociation (&gt; 2,000 K): CEA required</text>
 
                 <line x1={54} y1={20} x2={54} y2={220} stroke="#475e7d" />
                 <line x1={54} y1={220} x2={576} y2={220} stroke="#475e7d" />
 
-                {/* Constant gamma = 1.4 */}
+                {/* Frozen-vibration constant gamma_f = 1.4 */}
                 <line x1={54} y1={20 + (1 - (1.4 - 1.26) / 0.16) * 200} x2={576} y2={20 + (1 - (1.4 - 1.26) / 0.16) * 200} stroke="#38bdf8" strokeDasharray="6 4" strokeWidth="2" />
+                <text x={60} y={20 + (1 - (1.4 - 1.26) / 0.16) * 200 - 7} fill="#7dd3fc" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">┄ Frozen-vibration γ_f = 1.400</text>
 
-                {/* Harmonic-oscillator curve */}
+                {/* Vibrationally relaxed, fixed-composition curve */}
                 <polyline
                   fill="none"
                   stroke="#f59e0b"
@@ -505,11 +528,12 @@ export function FlowLabPage({ sharedMach, onSharedMachChange, sharedAltitudeM }:
                   points={thermoCurve
                     .map((p) => {
                       const x = 54 + ((p.temperatureK - 200) / 3300) * 522;
-                      const y = 20 + (1 - (p.harmonicOscillator.gamma - 1.26) / 0.16) * 200;
+                      const y = 20 + (1 - (p.vibrationallyRelaxed.gamma - 1.26) / 0.16) * 200;
                       return `${x.toFixed(1)},${y.toFixed(1)}`;
                     })
                     .join(' ')}
                 />
+                <text x={570} y={20 + (1 - (thermoCurve[thermoCurve.length - 1].vibrationallyRelaxed.gamma - 1.26) / 0.16) * 200 - 8} textAnchor="end" fill="#fcd34d" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">─ Vib. relaxed γ_vib(T)</text>
 
                 {/* Active temperature marker */}
                 <line
@@ -528,6 +552,16 @@ export function FlowLabPage({ sharedMach, onSharedMachChange, sharedAltitudeM }:
                   <text key={g} x={46} y={20 + (1 - (g - 1.26) / 0.16) * 200 + 4} textAnchor="end" fill="#94a3b8" fontSize="10" fontFamily="IBM Plex Mono, monospace">{g.toFixed(2)}</text>
                 ))}
               </svg>
+              <p className="field-hint">
+                Consistent binary mixture ({thermoState.mixture.n2MoleFraction * 100}% N₂,{' '}
+                {thermoState.mixture.o2MoleFraction * 100}% O₂): M_mix ={' '}
+                {(thermoState.mixture.molarMassKgMol * 1000).toFixed(4)} g/mol, R_mix ={' '}
+                {thermoState.mixture.specificGasConstantJkgK.toFixed(2)} J/(kg·K) (
+                {thermoState.mixture.deltaRPercentVsUS76 >= 0 ? '+' : ''}
+                {thermoState.mixture.deltaRPercentVsUS76.toFixed(3)}% vs. US76 R_air ={' '}
+                {thermoState.mixture.us76SpecificGasConstantJkgK.toFixed(2)} J/(kg·K), shifting sound
+                speed by +{thermoState.mixture.deltaSoundSpeedPercentVsUS76.toFixed(3)}% at identical γ and T).
+              </p>
             </div>
 
             <div className="panel stack">
@@ -542,19 +576,33 @@ export function FlowLabPage({ sharedMach, onSharedMachChange, sharedAltitudeM }:
 
               <div className="grid-metrics">
                 <div className="metric-box">
-                  <span className="metric-label">γ (Harmonic Osc.)</span>
-                  <span className="metric-value">{thermoState.harmonicOscillator.gamma.toFixed(4)}</span>
-                  <span className="metric-note">vs constant 1.4000</span>
+                  <span className="metric-label">γ_vib(T) (Relaxed)</span>
+                  <span className="metric-value">{thermoState.vibrationallyRelaxed.gamma.toFixed(4)}</span>
+                  <span className="metric-note">vs frozen γ_f = {thermoState.frozenVibration.gamma.toFixed(4)}</span>
                 </div>
                 <div className="metric-box">
-                  <span className="metric-label">c_p / R · c_v / R</span>
-                  <span className="metric-value" style={{ fontSize: '1.15rem' }}>{thermoState.harmonicOscillator.cpOverR.toFixed(3)} · {thermoState.harmonicOscillator.cvOverR.toFixed(3)}</span>
-                  <span className="metric-note">Vib. share: {(thermoState.harmonicOscillator.vibrationalFractionOfCv * 100).toFixed(1)}% of c_v</span>
+                  <span className="metric-label">c_p / R_mix · c_v / R_mix</span>
+                  <span className="metric-value" style={{ fontSize: '1.15rem' }}>{thermoState.vibrationallyRelaxed.cpOverR.toFixed(3)} · {thermoState.vibrationallyRelaxed.cvOverR.toFixed(3)}</span>
+                  <span className="metric-note">
+                    {thermoState.vibrationallyRelaxed.cpJkgK.toFixed(1)} · {thermoState.vibrationallyRelaxed.cvJkgK.toFixed(1)} J/(kg·K) ({(thermoState.vibrationallyRelaxed.vibrationalFractionOfCv * 100).toFixed(1)}% vib.)
+                  </span>
+                </div>
+                <div className="metric-box">
+                  <span className="metric-label">a_frozen (N₂/O₂)</span>
+                  <span className="metric-value">{thermoState.frozenVibration.soundSpeedMS.toFixed(1)}<span className="metric-unit">m/s</span></span>
+                  <span className="metric-note">US76 CP: {thermoState.us76CaloricallyPerfect.soundSpeedMS.toFixed(1)} m/s</span>
                 </div>
                 <div className="metric-box metric-box--accent-cyan">
-                  <span className="metric-label">a (Frozen HO)</span>
-                  <span className="metric-value">{thermoState.harmonicOscillator.frozenSoundSpeedMS.toFixed(1)}<span className="metric-unit">m/s</span></span>
-                  <span className="metric-note">{thermoState.harmonicOscillator.soundSpeedDeltaPercent.toFixed(2)}% vs constant γ</span>
+                  <span className="metric-label">a_vib (Relaxed, Fixed Comp.)</span>
+                  <span className="metric-value">{thermoState.vibrationallyRelaxed.soundSpeedMS.toFixed(1)}<span className="metric-unit">m/s</span></span>
+                  <span className="metric-note">
+                    {thermoState.vibrationallyRelaxed.deltaVsFrozenPercent.toFixed(2)}% vs a_frozen
+                  </span>
+                </div>
+                <div className="metric-box">
+                  <span className="metric-label">a_eq (Chemical Eq.)</span>
+                  <span className="metric-value" style={{ fontSize: '0.92rem' }}>External Required</span>
+                  <span className="metric-note">a_eq² = (∂p/∂ρ)|s,eq · {thermoState.chemicalEquilibrium.backend}</span>
                 </div>
               </div>
 
@@ -568,7 +616,33 @@ export function FlowLabPage({ sharedMach, onSharedMachChange, sharedAltitudeM }:
 
           <div className="table-wrap">
             <table className="sci-table">
-              <caption>Frozen vs. Equilibrium Sound Speed &amp; Gas-Model Assumptions</caption>
+              <caption>Sound-Speed Model Taxonomy (Frozen vs. Vibrationally Relaxed vs. Chemical Equilibrium)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Model</th>
+                  <th scope="col">Vibrational State</th>
+                  <th scope="col">Chemistry</th>
+                  <th scope="col">Formulation</th>
+                  <th scope="col">MACHLAB Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {SOUND_SPEED_MODELS_COMPARISON.map((row) => (
+                  <tr key={row.model}>
+                    <td style={{ fontWeight: 500 }}>{row.model}</td>
+                    <td style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>{row.vibrationalState}</td>
+                    <td style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>{row.chemistry}</td>
+                    <td className="mono" style={{ fontSize: '0.78rem' }}>{row.gammaAndFormula}</td>
+                    <td style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>{row.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="table-wrap">
+            <table className="sci-table">
+              <caption>Frozen vs. Equilibrium Acoustic Limit Properties</caption>
               <thead>
                 <tr>
                   <th scope="col">Criterion</th>
